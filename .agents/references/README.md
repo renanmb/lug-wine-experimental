@@ -113,6 +113,7 @@ These patches address specific quirks, bottlenecks, and anti-cheat requirements 
 - [**Plans Index (`plans/README.md`)**](./plans/README.md):
   - [Wine-TKG Skills & MCP Architecture Plan](./plans/wine_tkg_skills_and_mcp_plan.md)
   - [GLIBC 2.35 Build & Compatibility Plan](./plans/glibc_235_compatibility_plan.md)
+  - [Host IPv6 Dual-Stack & Star Citizen Error 19000 Network Plan](./plans/ipv6_dual_stack_and_error_19000_network_plan.md)
 - [**Notes Index (`notes/README.md`)**](./notes/README.md):
   - [LUG Helper Runner Deployment & Execution Guide](./notes/lug_helper_runner_deployment_and_execution.md)
   - [Star Citizen Graphics, Vulkan & Launch Troubleshooting](./notes/star_citizen_graphics_vulkan_and_launch_troubleshooting.md)
