@@ -1,0 +1,159 @@
+From: LUG-Wine-Experimental <lug-wine-experimental@localhost>
+Subject: [PATCH] nsiproxy.sys: Ignore RTM_NEWADDR lifetime refreshes for unchanged addresses
+
+On Linux hosts where NetworkManager or the kernel periodically refreshes IPv4/IPv6
+valid_lft/preferred_lft lifetimes (emitting RTM_NEWADDR netlink events every 1-2s
+even though no address was added or removed), nsiproxy.sys previously fired an
+NSI_IP_UNICAST_TABLE change notification (NotifyAddrChange) on every RTM_NEWADDR.
+
+In Chromium/Electron apps such as RSI Launcher, this causes NetworkChangeNotifierWin
+to fire OnIPAddressChanged()/OnNetworkChanged() every second, repeatedly aborting
+in-flight downloads (electron-updater blockmaps, update checks) and stalling custom
+app:// protocol loads during launcher startup.
+
+Seed the active address table via getifaddrs() when opening the netlink socket,
+deduplicate RTM_NEWADDR notifications for already-present (ifindex, family, addr)
+entries, and remove entries on RTM_DELADDR so only genuine address changes trigger
+NotifyAddrChange.
+---
+--- a/dlls/nsiproxy.sys/nsi.c	2026-12-19 07:13:27.202404653 +0000
++++ b/dlls/nsiproxy.sys/nsi.c	2026-12-19 07:13:27.209902490 +0000
+@@ -30,6 +30,9 @@
+ #include <limits.h>
+ #ifdef HAVE_LINUX_RTNETLINK_H
+ #include <linux/rtnetlink.h>
++#include <net/if.h>
++#include <netinet/in.h>
++#include <ifaddrs.h>
+ #endif
+ #ifdef __APPLE__
+ #include <sys/ioctl.h>
+@@ -186,6 +189,83 @@
+ }
+ 
+ #if defined(HAVE_LINUX_RTNETLINK_H)
++struct known_addr_entry
++{
++    unsigned int ifindex;
++    unsigned char family;
++    unsigned char addr_len;
++    unsigned char addr[16];
++};
++
++static struct known_addr_entry known_addrs[256];
++static unsigned int known_addr_count;
++
++static int find_known_addr( unsigned int ifindex, unsigned char family,
++                            const void *addr, unsigned char addr_len )
++{
++    unsigned int i;
++    for (i = 0; i < known_addr_count; ++i)
++    {
++        if (known_addrs[i].ifindex == ifindex &&
++            known_addrs[i].family == family &&
++            known_addrs[i].addr_len == addr_len &&
++            !memcmp( known_addrs[i].addr, addr, addr_len ))
++            return i;
++    }
++    return -1;
++}
++
++static BOOL add_known_addr( unsigned int ifindex, unsigned char family,
++                            const void *addr, unsigned char addr_len )
++{
++    if (find_known_addr( ifindex, family, addr, addr_len ) >= 0) return FALSE;
++    if (known_addr_count < sizeof(known_addrs) / sizeof(known_addrs[0]))
++    {
++        known_addrs[known_addr_count].ifindex = ifindex;
++        known_addrs[known_addr_count].family = family;
++        known_addrs[known_addr_count].addr_len = addr_len;
++        memcpy( known_addrs[known_addr_count].addr, addr, addr_len );
++        ++known_addr_count;
++    }
++    return TRUE;
++}
++
++static void remove_known_addr( unsigned int ifindex, unsigned char family,
++                               const void *addr, unsigned char addr_len )
++{
++    int idx = find_known_addr( ifindex, family, addr, addr_len );
++    if (idx >= 0)
++    {
++        --known_addr_count;
++        known_addrs[idx] = known_addrs[known_addr_count];
++    }
++}
++
++static void seed_known_addrs(void)
++{
++    struct ifaddrs *addrs, *entry;
++
++    known_addr_count = 0;
++    if (getifaddrs( &addrs )) return;
++    for (entry = addrs; entry; entry = entry->ifa_next)
++    {
++        unsigned int ifindex;
++        if (!entry->ifa_addr || !entry->ifa_name) continue;
++        if (!(ifindex = if_nametoindex( entry->ifa_name ))) continue;
++        if (entry->ifa_addr->sa_family == AF_INET)
++        {
++            const struct sockaddr_in *sin = (const struct sockaddr_in *)entry->ifa_addr;
++            add_known_addr( ifindex, AF_INET, &sin->sin_addr, sizeof(sin->sin_addr) );
++        }
++        else if (entry->ifa_addr->sa_family == AF_INET6)
++        {
++            const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)entry->ifa_addr;
++            add_known_addr( ifindex, AF_INET6, &sin6->sin6_addr, sizeof(sin6->sin6_addr) );
++        }
++    }
++    freeifaddrs( addrs );
++}
++
+ static NTSTATUS poll_events(void)
+ {
+     static int netlink_fd = -1;
+@@ -214,6 +294,7 @@
+             ERR( "bind failed, errno %d.\n", errno );
+             return STATUS_NOT_IMPLEMENTED;
+         }
++        seed_known_addrs();
+     }
+ 
+     while (1)
+@@ -232,6 +313,10 @@
+             {
+                 struct ifaddrmsg *addrmsg = (struct ifaddrmsg *)(nlh + 1);
+                 const NPI_MODULEID *module;
++                struct rtattr *rta = IFA_RTA( addrmsg );
++                int rta_len = IFA_PAYLOAD( nlh );
++                const void *addr_ptr = NULL;
++                unsigned char addr_len = 0;
+ 
+                 if (addrmsg->ifa_family == AF_INET)       module = &NPI_MS_IPV4_MODULEID;
+                 else if (addrmsg->ifa_family == AF_INET6) module = &NPI_MS_IPV6_MODULEID;
+@@ -240,6 +325,25 @@
+                     WARN( "Unknown addrmsg->ifa_family %d.\n", addrmsg->ifa_family );
+                     continue;
+                 }
++                for (; RTA_OK( rta, rta_len ); rta = RTA_NEXT( rta, rta_len ))
++                {
++                    if (rta->rta_type == IFA_LOCAL || (rta->rta_type == IFA_ADDRESS && !addr_ptr))
++                    {
++                        int payload = RTA_PAYLOAD( rta );
++                        if (payload > 0 && payload <= 16)
++                        {
++                            addr_ptr = RTA_DATA( rta );
++                            addr_len = payload;
++                        }
++                    }
++                }
++                if (nlh->nlmsg_type == RTM_NEWADDR && addr_ptr)
++                {
++                    if (!add_known_addr( addrmsg->ifa_index, addrmsg->ifa_family, addr_ptr, addr_len ))
++                        continue;
++                }
++                else if (nlh->nlmsg_type == RTM_DELADDR && addr_ptr)
++                    remove_known_addr( addrmsg->ifa_index, addrmsg->ifa_family, addr_ptr, addr_len );
+                 if ((status = add_notification( module, NSI_IP_UNICAST_TABLE))) return status;
+             }
+         }

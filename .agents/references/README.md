@@ -118,3 +118,4 @@ These patches address specific quirks, bottlenecks, and anti-cheat requirements 
   - [Star Citizen Graphics, Vulkan & Launch Troubleshooting](./notes/star_citizen_graphics_vulkan_and_launch_troubleshooting.md)
   - [Repository Structure, Core Directories, and Submodule Management](./notes/repository_structure_and_submodules.md)
   - [Virtual Cable Audio Isolation & `sc-launch.sh` Integration Handoff](./notes/virtual_cable_audio_isolation_and_sc_launch_integration.md)
+  - [Star Citizen `5.0.0-LIVE` — RSI Launcher Update Hang & Blue Box Bug Repair Fix (`nsiproxy.sys`)](./notes/star_citizen_5_0_live_rsi_launcher_bug_repair_fix.md)

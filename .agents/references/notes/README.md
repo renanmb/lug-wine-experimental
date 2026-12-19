@@ -28,3 +28,8 @@ This directory contains technical notes, operational guides, and deployment work
    - Cross-repository handoff from `Virtual-Cables-Linux` for isolating `lug-wine-experimental` / Star Citizen audio onto `Virtual_Speaker` (`PULSE_SINK=virtspk`) via `winepulse.drv`.
    - Exact host terminal (`Option A`), `sc-launch.sh` (`Option B` / `SC_VIRTUAL_CABLE`), and Lutris (`Option C`) configurations plus mandatory VOIP and post-reboot audio invariants.
    - Live session troubleshooting log (`pactl move-sink-input` live isolation), `winepulse.so` `PA_STREAM_DONT_MOVE` analysis, and roadmap for improving dynamic PulseAudio sink management later.
+
+5. [**`star_citizen_5_0_live_rsi_launcher_bug_repair_fix.md`**](./star_citizen_5_0_live_rsi_launcher_bug_repair_fix.md):
+   - Bug repair reference for Star Citizen `5.0.0-LIVE` and RSI Launcher `2.19.3` (stuck "Downloading update" / empty blue launcher window).
+   - Forensic diagnosis of the 1 Hz Linux `RTM_NEWADDR` lease-lifetime refresh storm triggering Wine `nsiproxy.sys` `NotifyAddrChange` resets in Chromium's `NetworkChangeNotifierWin`.
+   - Permanent Wine patch (`custom-patches/wine/nsiproxy-dedup-addr-notify.patch`), `12.0rc3-2` GLIBC 2.35 build/verification summary, launcher-only `d3d11`/`dxgi` + `--disable-gpu` setup, and quick future triage checklist.
